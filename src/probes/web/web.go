@@ -21,8 +21,9 @@ type Probe struct {
 }
 
 type Config struct {
-	HTTPStatus         int
-	Urls               []string
+	HTTPStatus int
+	Urls       []string
+	// FWMark also accepts unquoted hexadecimal YAML values, e.g. fwMark: 0x8000.
 	FWMark             int    `json:"fwMark,omitempty"`
 	Regex              string `json:"regex,omitempty"`
 	RegexInvert        bool   `json:"regexInvert,omitempty"`
