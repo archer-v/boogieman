@@ -122,7 +122,11 @@ func (c *Probe) Runner(ctx context.Context) (succ bool, resultObject any) {
 			}()
 
 			client := c.httpClient()
-			r, err = client.Get(s)
+			var req *http.Request
+			req, err = http.NewRequestWithContext(ctx, http.MethodGet, s, nil)
+			if err == nil {
+				r, err = client.Do(req)
+			}
 			if err != nil {
 				if strings.Contains(err.Error(), "context deadline exceeded") {
 					err = ErrTimeout
@@ -157,7 +161,7 @@ func (c *Probe) Runner(ctx context.Context) (succ bool, resultObject any) {
 		}(s)
 	}
 	wg.Wait()
-	succ = done == len(c.Urls)
+	succ = done == len(c.Urls) && ctx.Err() == nil
 
 	rd := ResultData{
 		Timings:    timings.TimingsMs(),

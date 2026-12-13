@@ -597,3 +597,16 @@ func Test_ConstructorWrongRegexCaptureGroup(t *testing.T) {
 		t.Fatal("constructor should return an error for invalid regexCaptureGroup")
 	}
 }
+
+func Test_RunnerCancelledContext(t *testing.T) {
+	for _, expect := range []bool{true, false} {
+		t.Run(fmt.Sprintf("expect=%v", expect), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			p := New(model.ProbeOptions{Timeout: time.Second, Expect: expect}, Config{Urls: []string{"http://127.0.0.1:1"}})
+			if p.Start(ctx) {
+				t.Fatal("cancelled probe should fail regardless of expect")
+			}
+		})
+	}
+}

@@ -181,6 +181,8 @@ jobs:
         urls: https://msn.com/
 ```
 
+Job `timeout` is the overall script timeout in milliseconds. If omitted or set to zero, no overall timeout is applied. When it expires, the script cancels running probes, skips subsequent groups, and reports failure. Each probe's own timeout still applies independently.
+
 `vars` can override probe configuration fields by task name. Values are parsed as strings and converted to the target field type where supported.
 
 ## Probe configuration reference

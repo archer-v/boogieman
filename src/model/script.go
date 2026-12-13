@@ -47,17 +47,26 @@ func (s *Script) Run(ctx context.Context) {
 		NewChainLogger(s.logger, "script").Println(err.Error())
 		return
 	}
+	if s.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.Timeout)
+		defer cancel()
+	}
 
+	startedGroups := 0
 	for _, cGroup := range s.CGroups {
-		s.runCgroup(ctx, cGroup)
-		select {
-		case <-ctx.Done():
-		default:
+		if ctx.Err() != nil {
+			break
 		}
+		s.runCgroup(ctx, cGroup)
+		startedGroups++
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		NewChainLogger(s.logger, "script").Printf("timeout exceeded (%v); skipped %d cgroups", s.Timeout, len(s.CGroups)-startedGroups)
 	}
 
 	// finished
-	succ := true
+	succ := ctx.Err() == nil
 	for _, t := range s.Tasks {
 		taskResult, _ := t.Worker.Result()
 		succ = succ && taskResult.Success
