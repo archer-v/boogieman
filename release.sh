@@ -25,7 +25,7 @@ os="linux"
 arch="amd64 arm64"
 osarch="!darwin/arm !darwin/386"
 output="$binname-{{.OS}}-{{.Arch}}-$TAG"
-ldflags="-X main.gitTag=${TAG} -X main.gitCommit=${COMMIT} -X main.gitBranch=${BRANCH} -X main.buildTimestamp=${BUILDTIMESTAMP}"
+ldflags="-s -w -X main.gitTag=${TAG} -X main.gitCommit=${COMMIT} -X main.gitBranch=${BRANCH} -X main.buildTimestamp=${BUILDTIMESTAMP}"
 
 go install github.com/mitchellh/gox@latest
 mkdir -p $RELEASE_DIR
