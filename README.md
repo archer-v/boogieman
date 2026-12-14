@@ -183,6 +183,37 @@ jobs:
 
 Job `timeout` is the overall script timeout in milliseconds. If omitted or set to zero, no overall timeout is applied. When it expires, the script cancels running probes, skips subsequent groups, and reports failure. Each probe's own timeout still applies independently.
 
+### Spreading task launches
+
+Use job-level launch limits to avoid sending thousands of checks to the same service at once:
+
+```yaml
+global:
+  default_schedule: 300s
+
+jobs:
+  - script: probes.yml
+    name: website-checks
+    timeout: 290000
+    # Minimum interval between task starts, across all cgroups.
+    start_interval: 50ms
+    # Maximum number of task checks running at the same time.
+    max_parallel: 25
+```
+
+| Parameter | Format | Default | Effect |
+| --- | --- | --- | --- |
+| `start_interval` | Duration string, e.g. `50ms` or `1s` | Empty or `0s`: disabled | Spaces task starts; the first task starts immediately. |
+| `max_parallel` | Nonnegative integer | `0`: unlimited | Waits for an active task check to finish before launching another when the limit is reached. |
+
+Negative values and invalid duration strings are configuration errors. Both limits apply independently to each job. Omitting both parameters preserves unrestricted launches within each cgroup. Tasks in the same cgroup are eligible to run concurrently; cgroups still run sequentially, waiting for the previous group to finish. For independent checks, put tasks in one cgroup and use these limits to control their launches.
+
+At `50ms`, up to 20 probes start per second, so starting 5000 probes takes about 250 seconds or longer if the parallel limit is reached. The interval applies across group boundaries and does not accumulate catch-up bursts after delays. Waiting tasks do not each create a goroutine.
+
+Waiting for an interval or a free slot counts toward the overall job `timeout` and stops on cancellation. A probe's own timeout starts when that probe is launched. The limits reset on every script run. `max_parallel` counts active checks until `Task.Start` returns; a probe that remains in the background does not continue occupying a slot.
+
+These parameters limit task launches, not individual HTTP requests: a web probe containing several URLs can still request them concurrently. Use one URL per probe when calculating the request rate. Multiple jobs targeting the same site have separate limits, so their request rates add together.
+
 `vars` can override probe configuration fields by task name. Values are parsed as strings and converted to the target field type where supported.
 
 ## Probe configuration reference

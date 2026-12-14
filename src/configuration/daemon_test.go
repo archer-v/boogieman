@@ -59,3 +59,40 @@ func TestDaemonJobTimeoutCancelsWebRequest(t *testing.T) {
 		t.Fatal("server did not observe HTTP request cancellation")
 	}
 }
+
+func TestDaemonJobLaunchLimits(t *testing.T) {
+	scriptPath := filepath.Join(t.TempDir(), "script.yml")
+	if err := os.WriteFile(scriptPath, []byte("script: []\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, options string
+		interval      time.Duration
+		parallel      int
+		invalid       bool
+	}{
+		{name: "defaults"},
+		{name: "limits", options: "    start_interval: 50ms\n    max_parallel: 25\n", interval: 50 * time.Millisecond, parallel: 25},
+		{name: "disabled", options: "    start_interval: 0s\n    max_parallel: 0\n"},
+		{name: "negative interval", options: "    start_interval: -1s\n", invalid: true},
+		{name: "negative parallel", options: "    max_parallel: -1\n", invalid: true},
+		{name: "invalid duration", options: "    start_interval: banana\n", invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conf, err := DaemonYMLConfiguration([]byte(fmt.Sprintf("jobs:\n  - name: limits\n    script: %q\n%s", scriptPath, tc.options)))
+			if tc.invalid {
+				if err == nil {
+					t.Fatal("invalid limits accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := conf.Jobs[0].Script
+			if s.StartInterval != tc.interval || s.MaxParallel != tc.parallel {
+				t.Fatalf("limits = %v/%d, want %v/%d", s.StartInterval, s.MaxParallel, tc.interval, tc.parallel)
+			}
+		})
+	}
+}

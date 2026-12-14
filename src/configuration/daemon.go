@@ -29,6 +29,16 @@ func DaemonYMLConfiguration(data []byte) (config DaemonConfig, err error) {
 	}
 
 	for i, j := range config.Jobs {
+		var startInterval time.Duration
+		if j.StartInterval != "" {
+			startInterval, err = time.ParseDuration(j.StartInterval)
+			if err != nil {
+				return config, fmt.Errorf("[%s] invalid start_interval: %w", j.Name, err)
+			}
+		}
+		if startInterval < 0 || j.MaxParallel < 0 {
+			return config, fmt.Errorf("[%s] start_interval and max_parallel must not be negative", j.Name)
+		}
 		var scriptData []byte
 		scriptData, err = os.ReadFile(j.ScriptFile)
 		if err != nil {
@@ -41,6 +51,8 @@ func DaemonYMLConfiguration(data []byte) (config DaemonConfig, err error) {
 			return
 		}
 		config.Jobs[i].Script.Timeout = time.Millisecond * j.Timeout
+		config.Jobs[i].Script.StartInterval = startInterval
+		config.Jobs[i].Script.MaxParallel = j.MaxParallel
 		if config.Jobs[i].Schedule == "" {
 			config.Jobs[i].Schedule = config.Global.DefaultSchedule
 		}

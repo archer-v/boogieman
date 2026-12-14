@@ -2,10 +2,11 @@ package model
 
 import (
 	"context"
-	"github.com/enriquebris/goconcurrentqueue"
-	"github.com/starshiptroopers/uidgenerator"
 	"sync"
 	"time"
+
+	"github.com/enriquebris/goconcurrentqueue"
+	"github.com/starshiptroopers/uidgenerator"
 )
 
 var uidGenerator *uidgenerator.UIDGenerator
@@ -22,9 +23,14 @@ func init() {
 }
 
 type Script struct {
-	Timeout time.Duration `json:"-"`
-	Tasks   []*Task
-	CGroups []*CGroup `json:"-"`
+	// StartInterval spaces task starts across all groups; zero disables pacing.
+	StartInterval time.Duration `json:"-"`
+	// MaxParallel is the maximum number of tasks executing Task.Start concurrently; zero means unlimited.
+	// A task releases its slot when Task.Start returns, even if its probe stays in the background.
+	MaxParallel int           `json:"-"`
+	Timeout     time.Duration `json:"-"`
+	Tasks       []*Task
+	CGroups     []*CGroup `json:"-"`
 	Worker
 	anonymousCGroup   *CGroup
 	probesStayedAlive *goconcurrentqueue.FIFO
@@ -54,11 +60,20 @@ func (s *Script) Run(ctx context.Context) {
 	}
 
 	startedGroups := 0
+	// Earliest allowed start time for the next task, shared across all groups.
+	// The zero value allows the first task to start immediately.
+	var nextStart time.Time
+	// Each occupied slot represents a task admitted for execution, including interval waiting.
+	// Capacity enforces MaxParallel; nil means no concurrency limit.
+	var slots chan struct{}
+	if s.MaxParallel > 0 {
+		slots = make(chan struct{}, s.MaxParallel)
+	}
 	for _, cGroup := range s.CGroups {
 		if ctx.Err() != nil {
 			break
 		}
-		s.runCgroup(ctx, cGroup)
+		s.runCgroup(ctx, cGroup, slots, &nextStart)
 		startedGroups++
 	}
 	if ctx.Err() == context.DeadlineExceeded {
@@ -147,7 +162,13 @@ func (s *Script) newCGroup(name string) (c *CGroup) {
 	return
 }
 
-func (s *Script) runCgroup(ctx context.Context, cgroup *CGroup) (succ bool) {
+// runCgroup launches the group's tasks in declaration order and waits for their Task.Start calls to return.
+//
+//	slots bounds the number of tasks executing Task.Start concurrently (nil means unlimited)
+//	nextStart stores the earliest allowed start time for the next task and is shared across groups.
+//
+// Cancellation stops further launches and marks the group unsuccessful. Probes that stay in the background are queued for cleanup at the end of the script.
+func (s *Script) runCgroup(ctx context.Context, cgroup *CGroup, slots chan struct{}, nextStart *time.Time) (succ bool) {
 	if err := cgroup.EStatusRun(); err != nil {
 		NewChainLogger(s.logger, "cgroup", cgroup.Name).Println(err.Error())
 		return
@@ -155,11 +176,19 @@ func (s *Script) runCgroup(ctx context.Context, cgroup *CGroup) (succ bool) {
 
 	var wg sync.WaitGroup
 	for _, task := range cgroup.Tasks {
+		if !s.waitForTaskStart(ctx, slots, *nextStart) {
+			break
+		}
+		started := make(chan struct{})
 		wg.Add(1)
 		go func(task *Task) {
 			defer func() {
+				if slots != nil {
+					<-slots
+				}
 				wg.Done()
 			}()
+			close(started)
 
 			_, err := task.Start(ctx)
 			if err != nil {
@@ -170,13 +199,49 @@ func (s *Script) runCgroup(ctx context.Context, cgroup *CGroup) (succ bool) {
 				_ = s.probesStayedAlive.Enqueue(task.Probe)
 			}
 		}(task)
+		<-started
+		// Base the next delay on this launch, so slow tasks never accumulate catch-up bursts.
+		*nextStart = time.Now().Add(s.StartInterval)
 	}
 	wg.Wait()
-	succ = true
-	for _, t := range s.Tasks {
+	succ = ctx.Err() == nil
+	for _, t := range cgroup.Tasks {
 		taskResult, _ := t.Worker.Result()
 		succ = succ && taskResult.Success
 	}
 	_ = cgroup.EStatusFinish(succ)
 	return
+}
+
+// Wait in the dispatcher rather than creating a goroutine for every queued task.
+func (s *Script) waitForTaskStart(ctx context.Context, slots chan struct{}, nextStart time.Time) bool {
+	// Reserve a slot before launching the task. A full channel means MaxParallel tasks
+	// already hold slots; nil disables the concurrency limit. Cancellation stops waiting.
+	if slots != nil {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	// Wait only for the remaining interval since the previous launch. The reserved slot
+	// is held during this wait; cancellation can interrupt it before the timer expires.
+	if delay := time.Until(nextStart); s.StartInterval > 0 && delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		timer.Stop()
+	}
+	// Recheck cancellation even if a slot or the timer became ready at the same time.
+	// No task will be launched on failure, so return its reserved slot here.
+	if ctx.Err() != nil {
+		if slots != nil {
+			<-slots
+		}
+		return false
+	}
+	// The caller may launch the task and must release its slot when Task.Start returns.
+	return true
 }
