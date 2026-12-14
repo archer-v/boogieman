@@ -122,8 +122,9 @@ func (s *Scheduler) addCronJob(name string, script *model.Script, schedule strin
 	cronJob, err = sj.Name(name).DoWithJobDetails(func(s *model.Script, job gocron.Job) {
 		logger := model.NewChainLogger(l, job.GetName())
 		logger.Println("starting the job")
+		startedAt := time.Now()
 		s.Run(model.ContextWithLogger(job.Context(), logger))
-		logger.Println("job has been finished")
+		logger.Printf("job has been finished; duration: %v", time.Since(startedAt).Round(time.Millisecond))
 	}, script)
 
 	return
