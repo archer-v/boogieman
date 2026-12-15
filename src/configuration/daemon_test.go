@@ -96,3 +96,41 @@ func TestDaemonJobLaunchLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestDaemonJobLogging(t *testing.T) {
+	scriptPath := filepath.Join(t.TempDir(), "script.yml")
+	if err := os.WriteFile(scriptPath, []byte("script: []\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, options, mode string
+		interval            time.Duration
+		invalid             bool
+	}{
+		{name: "default", interval: 30 * time.Second},
+		{name: "compact default", options: "    log_mode: compact\n", mode: "compact", interval: 30 * time.Second},
+		{name: "compact", options: "    log_mode: compact\n    log_progress_interval: 10s\n", mode: "compact", interval: 10 * time.Second},
+		{name: "disabled", options: "    log_mode: compact\n    log_progress_interval: 0s\n", mode: "compact"},
+		{name: "full", options: "    log_mode: full\n", mode: "full", interval: 30 * time.Second},
+		{name: "bad mode", options: "    log_mode: bad\n", invalid: true},
+		{name: "bad interval", options: "    log_progress_interval: bad\n", invalid: true},
+		{name: "negative interval", options: "    log_progress_interval: -1s\n", invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conf, err := DaemonYMLConfiguration([]byte(fmt.Sprintf("jobs:\n  - name: logging\n    script: %q\n%s", scriptPath, tc.options)))
+			if tc.invalid {
+				if err == nil {
+					t.Fatal("invalid logging options accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := conf.Jobs[0].Script
+			if s.LogMode != tc.mode || s.LogProgressInterval != tc.interval {
+				t.Fatalf("logging options: %s %v", s.LogMode, s.LogProgressInterval)
+			}
+		})
+	}
+}

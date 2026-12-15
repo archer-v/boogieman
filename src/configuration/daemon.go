@@ -21,6 +21,7 @@ type DaemonConfig struct {
 }
 
 func DaemonYMLConfiguration(data []byte) (config DaemonConfig, err error) {
+	// Initialize defaults and decode the daemon's global settings and job definitions.
 	if err = defaults.Set(&config); err != nil {
 		return
 	}
@@ -29,6 +30,18 @@ func DaemonYMLConfiguration(data []byte) (config DaemonConfig, err error) {
 	}
 
 	for i, j := range config.Jobs {
+		// Validate the logging mode and parse the progress interval (30s by default; zero disables it).
+		if j.LogMode != "" && j.LogMode != "full" && j.LogMode != "compact" {
+			return config, fmt.Errorf("[%s] log_mode must be full or compact", j.Name)
+		}
+		logProgressInterval := 30 * time.Second
+		if j.LogProgressInterval != "" {
+			logProgressInterval, err = time.ParseDuration(j.LogProgressInterval)
+			if err != nil || logProgressInterval < 0 {
+				return config, fmt.Errorf("[%s] invalid log_progress_interval %q: expected a nonnegative duration", j.Name, j.LogProgressInterval)
+			}
+		}
+		// Validate launch pacing and concurrency limits; zero values leave launches unrestricted.
 		var startInterval time.Duration
 		if j.StartInterval != "" {
 			startInterval, err = time.ParseDuration(j.StartInterval)
@@ -39,20 +52,24 @@ func DaemonYMLConfiguration(data []byte) (config DaemonConfig, err error) {
 		if startInterval < 0 || j.MaxParallel < 0 {
 			return config, fmt.Errorf("[%s] start_interval and max_parallel must not be negative", j.Name)
 		}
+		// Read and parse the job's script, applying task configuration overrides from vars.
 		var scriptData []byte
 		scriptData, err = os.ReadFile(j.ScriptFile)
 		if err != nil {
 			return
 		}
-		// job custom variables is defined
 		config.Jobs[i].Script, err = ScriptYMLConfiguration(scriptData, j.Vars)
 		if err != nil {
 			err = fmt.Errorf("can't parse configuration from %v: %w", j.ScriptFile, err)
 			return
 		}
+		// Transfer job execution/logging settings to the script; YAML timeout is in milliseconds.
 		config.Jobs[i].Script.Timeout = time.Millisecond * j.Timeout
+		config.Jobs[i].Script.LogMode = j.LogMode
+		config.Jobs[i].Script.LogProgressInterval = logProgressInterval
 		config.Jobs[i].Script.StartInterval = startInterval
 		config.Jobs[i].Script.MaxParallel = j.MaxParallel
+		// Use the global schedule when the job does not specify its own.
 		if config.Jobs[i].Schedule == "" {
 			config.Jobs[i].Schedule = config.Global.DefaultSchedule
 		}

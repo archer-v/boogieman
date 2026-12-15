@@ -23,6 +23,11 @@ func init() {
 }
 
 type Script struct {
+	// LogMode is "full" (or empty) for probe logs, "compact" for progress and totals only.
+	LogMode string `json:"-"`
+	// LogProgressInterval controls compact progress reporting; zero disables intermediate logs.
+	LogProgressInterval time.Duration `json:"-"`
+	counts              taskCounts
 	// StartInterval spaces task starts across all groups; zero disables pacing.
 	StartInterval time.Duration `json:"-"`
 	// MaxParallel is the maximum number of tasks executing Task.Start concurrently; zero means unlimited.
@@ -52,6 +57,30 @@ func (s *Script) Run(ctx context.Context) {
 	if err := s.EStatusRun(); err != nil {
 		NewChainLogger(s.logger, "script").Println(err.Error())
 		return
+	}
+	// Initialize logging for this run: reset counters so previous results cannot leak
+	// into progress, and start periodic reporting only in compact mode. Full mode
+	// keeps individual probe logs; compact mode suppresses them at task launch below.
+	s.Lock()
+	s.counts = taskCounts{Total: len(s.Tasks)}
+	s.Unlock()
+	if s.LogMode == "compact" && s.LogProgressInterval > 0 {
+		stop, done := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(s.LogProgressInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-ticker.C:
+					s.logger.Printf("progress: %s", s.TaskSummary())
+				}
+			}
+		}()
+		// Stop and join the reporter before returning, so progress cannot follow the job summary.
+		defer func() { close(stop); <-done }()
 	}
 	if s.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -188,9 +217,26 @@ func (s *Script) runCgroup(ctx context.Context, cgroup *CGroup, slots chan struc
 				}
 				wg.Done()
 			}()
+			// Count actual launches, excluding tasks still waiting for a slot or interval.
+			s.Lock()
+			s.counts.Started++
+			s.Unlock()
 			close(started)
 
-			_, err := task.Start(ctx)
+			// Silence this task's probe output without suppressing script-level timeout/progress logs.
+			taskCtx := ctx
+			if s.LogMode == "compact" {
+				taskCtx = ContextWithLogger(ctx, silentLogger{})
+			}
+			success, err := task.Start(taskCtx)
+			// Record this run's result for progress and final totals under the same mutex.
+			s.Lock()
+			if success && err == nil {
+				s.counts.Succeeded++
+			} else {
+				s.counts.Failed++
+			}
+			s.Unlock()
 			if err != nil {
 				NewChainLogger(s.logger, "task", task.Name).Print(err.Error(), "\n")
 			}

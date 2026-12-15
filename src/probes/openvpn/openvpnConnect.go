@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/go-cmd/cmd"
-	"log"
 	"os"
 	"strings"
 	"syscall"
@@ -118,7 +117,7 @@ func (c *Probe) Runner(ctx context.Context) (succ bool, resultObject any) {
 				case line, ok = <-cmd.Stderr:
 				}
 				if ok && c.LogDump && line != "" {
-					log.Print(line)
+					model.GetLogger(ctx).Print(line)
 				}
 			}
 			// channel is closed
@@ -164,7 +163,7 @@ func openvpnStart(ctx context.Context, configPath string, initTimeout time.Durat
 			break
 		case line := <-cmdRunner.Stdout:
 			if logout {
-				log.Print(line)
+				model.GetLogger(ctx).Print(line)
 			}
 			if strings.Contains(line, "Initialization Sequence Completed") {
 				succ = true
@@ -176,7 +175,7 @@ func openvpnStart(ctx context.Context, configPath string, initTimeout time.Durat
 			}
 		case line := <-cmdRunner.Stderr:
 			if logout {
-				log.Print(line)
+				model.GetLogger(ctx).Print(line)
 			}
 		}
 	}
@@ -184,7 +183,7 @@ func openvpnStart(ctx context.Context, configPath string, initTimeout time.Durat
 	// stop process on errors
 	if err != nil {
 		if e := cmdRunner.Stop(); e != nil {
-			log.Printf("unexpected error on stopping openvpn process: %v", e)
+			model.GetLogger(ctx).Printf("unexpected error on stopping openvpn process: %v", e)
 		}
 	}
 

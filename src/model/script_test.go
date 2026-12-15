@@ -194,3 +194,57 @@ func TestScriptTimeoutWhilePacing(t *testing.T) {
 		t.Fatal("pacing ignored script timeout")
 	}
 }
+
+func TestScriptCompactLogging(t *testing.T) {
+	var logs bytes.Buffer
+	logger := log.New(&logs, "", 0)
+	ctx := ContextWithLogger(context.Background(), logger)
+	s := &Script{LogMode: "compact", LogProgressInterval: 5 * time.Millisecond}
+	addScriptTestTask(s, "success", func(ctx context.Context) (bool, any) {
+		GetLogger(ctx).Println("probe details must be hidden")
+		time.Sleep(25 * time.Millisecond)
+		return true, nil
+	})
+	addScriptTestTask(s, "failure", func(ctx context.Context) (bool, any) { return false, nil })
+	s.Run(ctx)
+	output := logs.String()
+	if strings.Contains(output, "probe details") || strings.Contains(output, "SUCCESS") || strings.Contains(output, "FAIL") {
+		t.Fatalf("probe logs leaked: %s", output)
+	}
+	if !strings.Contains(output, "progress: completed 0/2;") || !strings.Contains(output, "running: 1") {
+		t.Fatalf("missing progress: %s", output)
+	}
+	if summary := s.TaskSummary(); summary != "completed 2/2; succeeded: 1; failed: 1; running: 0; not started: 0" {
+		t.Fatal(summary)
+	}
+	// Completed results from the preceding run must not count as current progress.
+	s.LogProgressInterval = 0
+	s.Timeout = 20 * time.Millisecond
+	s.StartInterval = time.Second
+	logs.Reset()
+	s.Run(ctx)
+	if summary := s.TaskSummary(); summary != "completed 1/2; succeeded: 1; failed: 0; running: 0; not started: 1" {
+		t.Fatal(summary)
+	}
+	if strings.Contains(logs.String(), "progress:") {
+		t.Fatal("disabled progress was logged")
+	}
+	if !strings.Contains(logs.String(), "timeout exceeded (20ms)") {
+		t.Fatalf("missing timeout: %s", logs.String())
+	}
+}
+
+func TestScriptFullLogging(t *testing.T) {
+	for _, mode := range []string{"", "full"} {
+		var logs bytes.Buffer
+		s := &Script{LogMode: mode, LogProgressInterval: time.Millisecond}
+		addScriptTestTask(s, "visible", func(ctx context.Context) (bool, any) { GetLogger(ctx).Print("probe details"); return true, nil })
+		s.Run(ContextWithLogger(context.Background(), log.New(&logs, "", 0)))
+		if !strings.Contains(logs.String(), "probe details") || !strings.Contains(logs.String(), "SUCCESS") {
+			t.Fatal("full logging suppressed")
+		}
+		if strings.Contains(logs.String(), "progress:") {
+			t.Fatal("full mode logged progress")
+		}
+	}
+}

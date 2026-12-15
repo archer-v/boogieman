@@ -121,10 +121,7 @@ func (s *Scheduler) addCronJob(name string, script *model.Script, schedule strin
 
 	cronJob, err = sj.Name(name).DoWithJobDetails(func(s *model.Script, job gocron.Job) {
 		logger := model.NewChainLogger(l, job.GetName())
-		logger.Println("starting the job")
-		startedAt := time.Now()
-		s.Run(model.ContextWithLogger(job.Context(), logger))
-		logger.Printf("job has been finished; duration: %v", time.Since(startedAt).Round(time.Millisecond))
+		runScript(job.Context(), s, logger)
 	}, script)
 
 	return
@@ -163,4 +160,21 @@ func (s *Scheduler) getJob(name string) (j model.ScheduleJob, err error) {
 	}
 	err = errors.New("not found")
 	return
+}
+
+// runScript logs one job execution; compact mode reports totals instead of individual probes.
+func runScript(ctx context.Context, s *model.Script, logger model.Logger) {
+	if s.LogMode == "compact" {
+		logger.Printf("starting the job; tasks: %d", len(s.Tasks))
+	} else {
+		logger.Println("starting the job")
+	}
+	startedAt := time.Now()
+	s.Run(model.ContextWithLogger(ctx, logger))
+	if s.LogMode == "compact" {
+		result, _ := s.Worker.Result()
+		logger.Printf("job has been finished; duration: %v; success: %t; %s", time.Since(startedAt).Round(time.Millisecond), result.Success, s.TaskSummary())
+	} else {
+		logger.Printf("job has been finished; duration: %v", time.Since(startedAt).Round(time.Millisecond))
+	}
 }

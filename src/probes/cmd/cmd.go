@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/go-cmd/cmd"
-	"log"
 	"strings"
 	"time"
 )
@@ -80,11 +79,11 @@ func (c *Probe) Runner(ctx context.Context) (succ bool, resultObject any) {
 		// new lines in stdout / stderr
 		case line := <-c.cmd.Stdout:
 			if c.LogDump {
-				log.Print(line)
+				model.GetLogger(ctx).Print(line)
 			}
 		case line := <-c.cmd.Stderr:
 			if c.LogDump {
-				log.Print(line)
+				model.GetLogger(ctx).Print(line)
 			}
 		}
 	}
@@ -118,7 +117,7 @@ func (c *Probe) Runner(ctx context.Context) (succ bool, resultObject any) {
 				case line, ok = <-cmd.Stderr:
 				}
 				if ok && c.LogDump && line != "" {
-					log.Print(line)
+					model.GetLogger(ctx).Print(line)
 				}
 			}
 			// channel is closed

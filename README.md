@@ -183,6 +183,31 @@ jobs:
 
 Job `timeout` is the overall script timeout in milliseconds. If omitted or set to zero, no overall timeout is applied. When it expires, the script cancels running probes, skips subsequent groups, and reports failure. Each probe's own timeout still applies independently.
 
+### Compact job logging
+
+For jobs with thousands of probes, suppress individual probe messages and log periodic progress instead:
+
+```yaml
+jobs:
+  - script: probes.yml
+    name: hostwatch-probes
+    log_mode: compact
+    log_progress_interval: 30s
+```
+
+- `log_mode`: `full` (default) retains individual probe messages; `compact` suppresses both successful and failed probe messages, including debug and process output, and adds progress and final totals.
+- `log_progress_interval`: nonnegative duration string; defaults to `30s`. Set `0s` to disable intermediate progress. Applies only to `compact` mode.
+
+Example compact output (timestamps omitted):
+
+```text
+[scheduler][hostwatch-probes] starting the job; tasks: 5000
+[scheduler][hostwatch-probes] progress: completed 620/5000; succeeded: 615; failed: 5; running: 25; not started: 4355
+[scheduler][hostwatch-probes] job has been finished; duration: 4m12s; success: false; completed 5000/5000; succeeded: 4980; failed: 20; running: 0; not started: 0
+```
+
+Counters reset for each run. `running` counts tasks whose checks have started but not returned; probes left in the background are counted as completed checks. Waiting for a launch interval or concurrency slot counts as `not started`. Detailed probe results remain available through the existing API and metrics. Startup/configuration errors and script timeout messages (including the timeout value) are retained. The final job message includes duration, overall success, and counts even when the script is cancelled by timeout.
+
 ### Spreading task launches
 
 Use job-level launch limits to avoid sending thousands of checks to the same service at once:
