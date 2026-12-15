@@ -1,3 +1,3 @@
-## v0.0.10
+## v0.0.11
 
-- Include total job execution duration in the completion log message.
+- Add compact job logging with `log_mode` and `log_progress_interval`: suppress individual probe logs and report periodic progress and final totals.
