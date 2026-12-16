@@ -1,3 +1,3 @@
-## v0.0.11
+## v0.0.12
 
-- Add compact job logging with `log_mode` and `log_progress_interval`: suppress individual probe logs and report periodic progress and final totals.
+- Add `httpStatusZeroOnError` to web probes to optionally report HTTP status 0 on network errors in JSON, API, and metrics. Disabled by default.
