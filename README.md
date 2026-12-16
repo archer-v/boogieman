@@ -181,7 +181,74 @@ jobs:
         urls: https://msn.com/
 ```
 
+## Job Reference
+
+Each entry in `jobs` runs a script on its own schedule. `name` identifies the job, and `script` specifies its YAML script file. `schedule` accepts a duration or a cron expression with seconds; if omitted, `global.default_schedule` is used. Set `once: true` to run the job only once.
+
+### Execution timeout
+
 Job `timeout` is the overall script timeout in milliseconds. If omitted or set to zero, no overall timeout is applied. When it expires, the script cancels running probes, skips subsequent groups, and reports failure. Each probe's own timeout still applies independently.
+
+### Spreading task launches
+
+Use `start_interval` to spread task starts over time and `max_parallel` to limit the number of tasks running concurrently:
+
+```yaml
+global:
+  default_schedule: 300s
+
+jobs:
+  - script: probes.yml
+    name: website-checks
+    timeout: 290000
+    # Minimum interval between task starts, across all cgroups.
+    start_interval: 50ms
+    # Maximum number of task checks running at the same time.
+    max_parallel: 25
+```
+
+| Parameter | Format | Default | Effect |
+| --- | --- | --- | --- |
+| `start_interval` | Duration string, e.g. `50ms` or `1s` | Empty or `0s`: disabled | Spaces task starts; the first task starts immediately. |
+| `max_parallel` | Nonnegative integer | `0`: unlimited | Waits for an active task check to finish before launching another when the limit is reached. |
+
+Both limits apply across all cgroups within one job. Tasks in a group may run concurrently; the next group waits for the current group to finish. Waiting counts toward the job timeout and stops on cancellation. These limits control task launches, not individual URLs inside a web probe.
+
+### Defaults for probes
+
+`probe_defaults` supplies common `probe.configuration` values to all tasks of a probe type within this job. Use it to avoid repeating the same settings in every probe:
+
+```yaml
+jobs:
+  - script: probes.yml
+    name: website-checks
+    probe_defaults:
+      web:
+        httpStatusZeroOnError: true
+        httpStatus: 200
+```
+
+Defaults use the same field names and YAML types as `probe.configuration`. Individual task fields override them, including explicit `false` and `0`. If defaults supply all required configuration, a task may omit `configuration`. Defaults affect only this job and do not configure `probe.options`, such as `timeout` or `expect`.
+
+Each entry must be an object. Unknown probe types, unknown fields, and incompatible value types cause a startup configuration error. Use object-form task configurations when applying defaults.
+
+### Job Vars
+
+`vars` overrides `probe.configuration` fields for specific tasks selected by their exact `name`. Use it to customize a shared script for a particular job:
+
+```yaml
+jobs:
+  - script: probes.yml
+    name: website-checks
+    vars:
+      special-check:
+        httpStatus: "204"
+        httpStatusZeroOnError: "true"
+```
+
+Values are strings, converted to the corresponding configuration field types. Overrides apply after the script configuration and take precedence over both explicit task values and `probe_defaults`. They do not configure `probe.options` or select all probes of a type; use `probe_defaults` for common settings by type.
+
+The complete precedence, from lowest to highest, is: built-in probe defaults → `probe_defaults` by probe type → task `probe.configuration` → `vars` by task name.
 
 ### Compact job logging
 
@@ -207,32 +274,6 @@ Example compact output (timestamps omitted):
 ```
 
 Counters reset for each run. `running` counts tasks whose checks have started but not returned; probes left in the background are counted as completed checks. Waiting for a launch interval or concurrency slot counts as `not started`. Detailed probe results remain available through the existing API and metrics. Startup/configuration errors and script timeout messages (including the timeout value) are retained. The final job message includes duration, overall success, and counts even when the script is cancelled by timeout.
-
-### Spreading task launches
-
-Use job-level optional launch limits to limit concurrent task launches
-avoid sending all checks at once for jobs with thousands tasks:
-
-```yaml
-global:
-  default_schedule: 300s
-
-jobs:
-  - script: probes.yml
-    name: website-checks
-    timeout: 290000
-    # Minimum interval between task starts, across all cgroups.
-    start_interval: 50ms
-    # Maximum number of task checks running at the same time.
-    max_parallel: 25
-```
-
-| Parameter | Format | Default | Effect |
-| --- | --- | --- | --- |
-| `start_interval` | Duration string, e.g. `50ms` or `1s` | Empty or `0s`: disabled | Spaces task starts; the first task starts immediately. |
-| `max_parallel` | Nonnegative integer | `0`: unlimited | Waits for an active task check to finish before launching another when the limit is reached. |
-
-`vars` can override probe configuration fields by task name. Values are parsed as strings and converted to the target field type where supported.
 
 ## Probe configuration reference
 

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	_ "boogieman/src/probes/web"
+	"boogieman/src/probes/web"
 )
 
 func TestDaemonJobTimeoutCancelsWebRequest(t *testing.T) {
@@ -130,6 +130,84 @@ func TestDaemonJobLogging(t *testing.T) {
 			s := conf.Jobs[0].Script
 			if s.LogMode != tc.mode || s.LogProgressInterval != tc.interval {
 				t.Fatalf("logging options: %s %v", s.LogMode, s.LogProgressInterval)
+			}
+		})
+	}
+}
+
+func TestProbeDefaultsPrecedence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "probes.yml")
+	script := `script:
+  - name: inherited
+    probe:
+      name: web
+  - name: explicit
+    probe:
+      name: web
+      configuration:
+        httpStatusZeroOnError: false
+        httpStatus: 0
+        urls: [https://explicit.test/]
+  - name: vars-win
+    probe:
+      name: web
+      configuration:
+        httpStatusZeroOnError: false
+  - name: inherited-again
+    probe:
+      name: web
+`
+	if err := os.WriteFile(path, []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	conf, err := DaemonYMLConfiguration([]byte(fmt.Sprintf(`jobs:
+  - name: defaults
+    script: %q
+    probe_defaults:
+      web:
+        urls: [https://default.test/]
+        httpStatus: 200
+        httpStatusZeroOnError: true
+    vars:
+      vars-win:
+        httpStatusZeroOnError: "true"
+        httpStatus: "201"
+      inherited-again:
+        httpStatus: "202"
+`, path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFlags := []bool{true, false, true, true}
+	wantStatus := []int{200, 0, 201, 202}
+	for i, task := range conf.Jobs[0].Script.Tasks {
+		c := task.Probe.(*web.Probe).Config
+		if c.HTTPStatusZeroOnError != wantFlags[i] || c.HTTPStatus != wantStatus[i] {
+			t.Fatalf("%s: %+v", task.Name, c)
+		}
+		wantURL := "https://default.test/"
+		if i == 1 {
+			wantURL = "https://explicit.test/"
+		}
+		if len(c.Urls) != 1 || c.Urls[0] != wantURL {
+			t.Fatalf("%s urls: %v", task.Name, c.Urls)
+		}
+	}
+}
+
+func TestProbeDefaultsValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.yml")
+	if err := os.WriteFile(path, []byte("script: []\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []string{
+		"web: null", "web: true", "web: []", "unknown-probe: {}",
+		"web: {httpStatusZeroOnError: wrong}", "web: {typoField: true}",
+	} {
+		t.Run(entry, func(t *testing.T) {
+			_, err := DaemonYMLConfiguration([]byte(fmt.Sprintf("jobs:\n  - name: validation\n    script: %q\n    probe_defaults:\n      %s\n", path, entry)))
+			if err == nil {
+				t.Fatal("invalid defaults accepted")
 			}
 		})
 	}

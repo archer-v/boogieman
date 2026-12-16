@@ -2,11 +2,15 @@ package configuration
 
 import (
 	"boogieman/src/model"
+	"boogieman/src/probefactory"
+	"bytes"
+	"encoding/json"
 	"fmt"
-	"github.com/creasty/defaults"
 	"os"
-	"sigs.k8s.io/yaml" // use it instead gopkg.in/yaml.v3 as it also supports json attributes in struct
 	"time"
+
+	"github.com/creasty/defaults"
+	"sigs.k8s.io/yaml" // use it instead gopkg.in/yaml.v3 as it also supports json attributes in struct
 )
 
 type GlobalOptions struct {
@@ -30,6 +34,22 @@ func DaemonYMLConfiguration(data []byte) (config DaemonConfig, err error) {
 	}
 
 	for i, j := range config.Jobs {
+		// Validate ProbeDefaults entry
+		for probeName, raw := range j.ProbeDefaults {
+			var object map[string]json.RawMessage
+			if e := json.Unmarshal(raw, &object); e != nil || object == nil {
+				return config, fmt.Errorf("[%s] probe_defaults.%s must be a configuration object", j.Name, probeName)
+			}
+			probeConfig, e := probefactory.NewProbeConfiguration(probeName)
+			if e != nil {
+				return config, fmt.Errorf("[%s] probe_defaults.%s: %w", j.Name, probeName, e)
+			}
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.DisallowUnknownFields()
+			if e = decoder.Decode(probeConfig); e != nil {
+				return config, fmt.Errorf("[%s] probe_defaults.%s: %w", j.Name, probeName, e)
+			}
+		}
 		// Validate the logging mode and parse the progress interval (30s by default; zero disables it).
 		if j.LogMode != "" && j.LogMode != "full" && j.LogMode != "compact" {
 			return config, fmt.Errorf("[%s] log_mode must be full or compact", j.Name)
@@ -58,7 +78,7 @@ func DaemonYMLConfiguration(data []byte) (config DaemonConfig, err error) {
 		if err != nil {
 			return
 		}
-		config.Jobs[i].Script, err = ScriptYMLConfiguration(scriptData, j.Vars)
+		config.Jobs[i].Script, err = scriptYMLConfiguration(scriptData, j.Vars, j.ProbeDefaults)
 		if err != nil {
 			err = fmt.Errorf("can't parse configuration from %v: %w", j.ScriptFile, err)
 			return

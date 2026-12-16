@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/go-co-op/gocron"
@@ -25,4 +26,6 @@ type ScheduleJob struct {
 	Script      *Script     `json:"-"`
 	CronJob     *gocron.Job `json:"-"`
 	Vars        map[string]map[string]string
+	// ProbeDefaults supplies configuration defaults by probe type, overridden by task configuration and vars.
+	ProbeDefaults map[string]json.RawMessage `json:"probe_defaults,omitempty"`
 }
