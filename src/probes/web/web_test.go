@@ -4,6 +4,7 @@ import (
 	"boogieman/src/model"
 	"boogieman/src/probefactory"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -608,5 +609,76 @@ func Test_RunnerCancelledContext(t *testing.T) {
 				t.Fatal("cancelled probe should fail regardless of expect")
 			}
 		})
+	}
+}
+
+func TestHTTPStatusZeroOnError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/disconnect":
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = conn.Close()
+		case "/timeout":
+			<-r.Context().Done()
+		case "/redirect":
+			http.Redirect(w, r, "/redirect", http.StatusFound)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("unavailable"))
+		}
+	}))
+	defer server.Close()
+	for _, enabled := range []bool{false, true} {
+		for _, kind := range []string{"timeout", "cancelled", "disconnect", "response", "regex", "redirect"} {
+			t.Run(fmt.Sprintf("%s/zero=%v", kind, enabled), func(t *testing.T) {
+				url := server.URL + "/" + kind
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if kind == "cancelled" {
+					cancel()
+				}
+				config := Config{Urls: []string{url}, HTTPStatus: http.StatusOK, HTTPStatusZeroOnError: enabled}
+				if kind == "regex" {
+					config.HTTPStatus = 0
+					config.Regex = "missing"
+				}
+				p, err := (constructor{}).NewProbe(model.ProbeOptions{Timeout: 30 * time.Millisecond, Expect: true}, config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.Start(ctx) {
+					t.Fatal("failed request/condition unexpectedly succeeded")
+				}
+				data := p.Result().Data.(ResultData)
+				status, present := data.HTTPStatus[url]
+				wantPresent := enabled || kind == "response" || kind == "regex"
+				wantStatus := 0
+				if kind == "response" || kind == "regex" {
+					wantStatus = http.StatusServiceUnavailable
+				}
+				if kind == "redirect" && enabled {
+					wantStatus = http.StatusFound
+				}
+				if present != wantPresent || (present && status != wantStatus) {
+					t.Fatalf("status=%d present=%v, want %d/%v", status, present, wantStatus, wantPresent)
+				}
+				encoded, err := json.Marshal(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var decoded ResultData
+				if err := json.Unmarshal(encoded, &decoded); err != nil {
+					t.Fatal(err)
+				}
+				jsonStatus, jsonPresent := decoded.HTTPStatus[url]
+				if jsonPresent != wantPresent || (jsonPresent && jsonStatus != wantStatus) {
+					t.Fatalf("JSON result: %s", encoded)
+				}
+			})
+		}
 	}
 }

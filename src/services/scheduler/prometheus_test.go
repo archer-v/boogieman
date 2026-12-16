@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"boogieman/src/probes/web"
 	"github.com/prometheus/client_golang/prometheus"
 	"testing"
 )
@@ -266,4 +267,31 @@ func Test_sendMetricProbeDataItemWithDynamicLabels(t *testing.T) {
 			labelNames: []string{"field", "item"},
 		},
 	)
+}
+
+func TestWebHTTPStatusZeroMetric(t *testing.T) {
+	const url = "https://example.com/"
+	for _, present := range []bool{false, true} {
+		data := web.ResultData{HTTPStatus: make(map[string]int)}
+		if present {
+			data.HTTPStatus[url] = 0
+		}
+		metrics := probeMetrics(data)
+		if !present {
+			if len(metrics) != 0 {
+				t.Fatal("absent status exported")
+			}
+			continue
+		}
+		if len(metrics) != 1 || metrics[0].value != 0 {
+			t.Fatalf("zero status metric: %+v", metrics)
+		}
+		labels := make(map[string]string)
+		for i, name := range metrics[0].labelNames {
+			labels[name] = metrics[0].labels[i]
+		}
+		if labels["field"] != "httpStatus" || labels["item"] != url {
+			t.Fatalf("unexpected labels: %v", labels)
+		}
+	}
 }

@@ -23,6 +23,9 @@ type Probe struct {
 type Config struct {
 	HTTPStatus int
 	Urls       []string
+	// HTTPStatusZeroOnError exports status 0 when a request fails without an HTTP response.
+	// False (default) omits the URL's status on error; applies to JSON, API, and metrics alike.
+	HTTPStatusZeroOnError bool `json:"httpStatusZeroOnError,omitempty"`
 	// FWMark also accepts unquoted hexadecimal YAML values, e.g. fwMark: 0x8000.
 	FWMark             int    `json:"fwMark,omitempty"`
 	Regex              string `json:"regex,omitempty"`
@@ -135,6 +138,13 @@ func (c *Probe) Runner(ctx context.Context) (succ bool, resultObject any) {
 				}
 				mutex.Lock()
 				setFailedData(s)
+				if c.HTTPStatusZeroOnError {
+					httpStatus[s] = 0
+					// Client errors such as a redirect limit may still include an HTTP response.
+					if r != nil {
+						httpStatus[s] = r.StatusCode
+					}
+				}
 				mutex.Unlock()
 				return
 			}
