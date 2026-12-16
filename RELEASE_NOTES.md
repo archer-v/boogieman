@@ -1,3 +1,3 @@
-## v0.0.12
+## v0.0.13
 
-- Add `httpStatusZeroOnError` to web probes to optionally report HTTP status 0 on network errors in JSON, API, and metrics. Disabled by default.
+- Add per-job `probe_defaults` for shared probe configuration, with task settings and `vars` taking priority. Reorganize the job configuration reference.
